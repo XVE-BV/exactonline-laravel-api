@@ -20,7 +20,7 @@ Fix: removed incorrect `readOnly` flag on `SalesInvoice.Status` in the schema. E
 
 ## v3.0.0 - 2026-05-08
 
-Breaking: PHP namespace renamed from `Skylence\ExactonlineLaravelApi` to `XVE\ExactonlineLaravelApi` and composer package name from `skylence/exactonline-laravel-api` to `xve/exactonline-laravel-api`. No functional changes.
+Breaking: PHP namespace is now `XVE\ExactonlineLaravelApi` and the composer package is now `xve/exactonline-laravel-api`. No functional changes.
 
 ## v1.0.0 - Initial Release - 2026-01-11
 
