@@ -4,11 +4,19 @@ on: pull_request_target
 permissions:
   pull-requests: write
   contents: write
+  # To see how the other checks of the commit went.
+  checks: read
+  statuses: read
 
 jobs:
   dependabot:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The other checks have to finish within it: the merge waits for them.
+    timeout-minutes: 30
+    # A new push to the pull request starts over, for the new commit.
+    concurrency:
+      group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     if: ${{ github.actor == 'dependabot[bot]' }}
     steps:
 
@@ -18,16 +26,46 @@ jobs:
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
 
-      - name: Auto-merge Dependabot PRs for semver-minor updates
-        if: ${{steps.metadata.outputs.update-type == 'version-update:semver-minor'}}
-        run: gh pr merge --auto --merge "$PR_URL"
+      # No rule of this repository makes a merge wait for a check, and without
+      # one "gh pr merge --auto" merges at once. So the wait is here. Every
+      # other check of the commit has to pass, and the merge is for that commit
+      # only. A commit that no other check runs on is left for a person.
+      - name: Merge minor and patch updates once the other checks have passed
+        if: ${{ steps.metadata.outputs.update-type == 'version-update:semver-minor' || steps.metadata.outputs.update-type == 'version-update:semver-patch' }}
+        run: |
+          missing=0
+          # Asked every 30 seconds, for 25 minutes at most.
+          for _ in $(seq 50); do
+            sleep 30
+            state=$(gh pr checks "$PR_URL" --json bucket,workflow --jq '
+              [.[] | select(.workflow != "dependabot-auto-merge") | .bucket]
+              | if any(. == "fail" or . == "cancel") then "failed"
+                elif any(. == "pending") then "pending"
+                elif any(. == "pass") then "passed"
+                else "none" end' || true)
+            case "$state" in
+              passed)
+                gh pr merge --merge --match-head-commit "$SHA" "$PR_URL"
+                exit 0
+                ;;
+              failed)
+                echo "::error::A check of $SHA failed: not merged"
+                exit 1
+                ;;
+              pending) ;;
+              *)
+                # No other check yet, or none at all: three minutes to show up.
+                missing=$((missing + 1))
+                if [ "$missing" -ge 6 ]; then
+                  echo "::notice::No other check ran on $SHA: left for a person"
+                  exit 0
+                fi
+                ;;
+            esac
+          done
+          echo "::error::The checks of $SHA did not finish in time: not merged"
+          exit 1
         env:
           PR_URL: ${{github.event.pull_request.html_url}}
-          GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
-
-      - name: Auto-merge Dependabot PRs for semver-patch updates
-        if: ${{steps.metadata.outputs.update-type == 'version-update:semver-patch'}}
-        run: gh pr merge --auto --merge "$PR_URL"
-        env:
-          PR_URL: ${{github.event.pull_request.html_url}}
+          SHA: ${{github.event.pull_request.head.sha}}
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
